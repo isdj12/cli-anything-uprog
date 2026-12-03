@@ -1,50 +1,50 @@
 # cli-anything-uprog
 
-Agent-native CLI harness for **Bolid UProg** (`UProg.exe`, ISO Orion configurator) on Windows.
+CLI-инструмент в стандарте **CLI-Anything** для управления программой **UProg (НВП «Болид», ИСО «Орион»)** в Windows — как человеком из терминала, так и ИИ-агентом.
 
-## Requirements
+## Требования
 
 - Windows 10 / 11
-- Installed **Bolid UProg** (`UProg.exe`)
-- Python 3.10+ (with `Add Python to PATH`)
+- Установленный **UProg** (`UProg.exe`)
+- Python 3.10+ (с галочкой `Add Python to PATH`)
 
-## Installation
+## Установка
 
-Install directly from GitHub:
+Установка напрямую с GitHub:
 
 ```powershell
 pip install git+https://github.com/isdj12/cli-anything-uprog.git
 ```
 
-Or via `pipx`:
+Или через `pipx`:
 
 ```powershell
 pipx install git+https://github.com/isdj12/cli-anything-uprog.git
 ```
 
-### Add AI Agent Skill (`SKILL.md`)
+### Подключить навык для ИИ-агента (`SKILL.md`)
 
 ```powershell
 npx skills add isdj12/cli-anything-uprog -g -y
 ```
 
-## Quick Start
+## Быстрый старт
 
 ```powershell
-# Check if UProg is running (or launch it)
+# Проверить, запущен ли UProg (или запустить его)
 cli-anything-uprog status
 cli-anything-uprog launch
 
-# Inspect visible interactive controls (JSON mode for AI agents)
+# Показать видимые кнопки, вкладки и дерево (с --json для ИИ-агентов)
 cli-anything-uprog --json inspect
 
-# Click or double-click a control by index or name
+# Нажать или дважды кликнуть по элементу по индексу или названию
 cli-anything-uprog double-click --name "COM1"
 cli-anything-uprog click --index 5
 
-# Set text or send keys
+# Ввести текст в поле или отправить нажатие клавиш
 cli-anything-uprog set-text --index 12 "1"
 cli-anything-uprog keys "{ENTER}"
 ```
 
-Run `cli-anything-uprog` without arguments to enter interactive REPL mode.
+Запустите `cli-anything-uprog` без аргументов, чтобы войти в интерактивный режим REPL.
