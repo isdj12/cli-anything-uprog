@@ -55,6 +55,12 @@ def main(ctx: click.Context, as_json: bool) -> None:
 
     Run without a subcommand to enter interactive REPL mode.
     """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     ctx.ensure_object(dict)
     ctx.obj["json"] = as_json
     if ctx.invoked_subcommand is None:

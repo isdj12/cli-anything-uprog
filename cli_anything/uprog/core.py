@@ -47,11 +47,15 @@ def _import_pywinauto() -> tuple[Any, Any, Any]:
 def find_uprog_window() -> Any:
     """Locate the running UProg top-level window via UIA."""
     Application, Desktop, _ = _import_pywinauto()
-    for win in Desktop(backend="uia").windows():
-        title = (win.window_text() or "").strip()
-        if "uprog" in title.lower():
-            app = Application(backend="uia").connect(handle=win.handle)
-            return app.window(handle=win.handle)
+    windows = Desktop(backend="uia").windows()
+    for exact in (True, False):
+        for win in windows:
+            title = (win.window_text() or "").strip()
+            low = title.lower()
+            matched = (low == "uprog") if exact else ("uprog" in low and "cli-anything" not in low)
+            if matched:
+                app = Application(backend="uia").connect(handle=win.handle)
+                return app.window(handle=win.handle)
     raise UProgError("UProg window not found. Launch UProg first with 'launch'.")
 
 
