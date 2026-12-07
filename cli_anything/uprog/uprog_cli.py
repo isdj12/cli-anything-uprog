@@ -10,11 +10,11 @@ from typing import Any, Callable
 
 import click
 
-from . import __version__, cnu, core
+from . import __version__, cnu, core, mcp_server
 from .core import DEFAULT_DEPTH, UProgError
 
 
-def _configure_utf8() -> None:
+def _utf8() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             try:
@@ -23,16 +23,16 @@ def _configure_utf8() -> None:
                 pass
 
 
-def _render(ctx: click.Context, payload: Any, format_text: Callable[[Any], None]) -> None:
+def _out(ctx: click.Context, payload: Any, fmt: Callable[[Any], None]) -> None:
     if ctx.obj and ctx.obj.get("json"):
         click.echo(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
-        format_text(payload)
+        fmt(payload)
 
 
-def _catch_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
+def _safe(fn: Callable[..., Any]) -> Callable[..., Any]:
     @wraps(fn)
-    def guarded(*args: Any, **kwargs: Any) -> Any:
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
         ctx = click.get_current_context()
         try:
             return fn(*args, **kwargs)
@@ -43,7 +43,19 @@ def _catch_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
                 click.echo(f"Error: {exc}", err=True)
             ctx.exit(1)
 
-    return guarded
+    return wrapped
+
+
+def _target_opts(fn: Callable[..., Any]) -> Callable[..., Any]:
+    options = [
+        click.option("--index", "-i", type=int, default=None, help="Control index from inspect."),
+        click.option("--name", "-n", type=str, default=None, help="Control name (exact or substring)."),
+        click.option("--depth", "-d", type=int, default=DEFAULT_DEPTH, show_default=True, help="UI scan depth."),
+        click.option("--all", "include_all", is_flag=True, help="Search across all controls."),
+    ]
+    for opt in reversed(options):
+        fn = opt(fn)
+    return fn
 
 
 @click.group(invoke_without_command=True)
@@ -57,22 +69,22 @@ def main(ctx: click.Context, as_json: bool) -> None:
     Always pass '--json' for structured output, use 'cnu' for offline .cnu files,
     and use 'type' (not 'keys') for Cyrillic text or Windows file paths.
     """
-    _configure_utf8()
+    _utf8()
     ctx.ensure_object(dict)
     if as_json or "json" not in ctx.obj:
         ctx.obj["json"] = as_json
     if ctx.invoked_subcommand is None:
-        ctx.invoke(start_repl)
+        ctx.invoke(repl)
 
 
-@main.command("status")
+@main.command()
 @click.pass_context
-@_catch_errors
-def show_status(ctx: click.Context) -> None:
+@_safe
+def status(ctx: click.Context) -> None:
     """Check if UProg is running and show window/status bar details."""
-    state = core.check_status()
+    state = core.status()
 
-    def format_status(s: dict[str, Any]) -> None:
+    def fmt(s: dict[str, Any]) -> None:
         if not s.get("running"):
             click.echo(f"UProg is not running: {s.get('error', '')}")
             return
@@ -82,18 +94,18 @@ def show_status(ctx: click.Context) -> None:
         if s.get("status_bar"):
             click.echo("StatusBar: " + " | ".join(s["status_bar"]))
 
-    _render(ctx, state, format_status)
+    _out(ctx, state, fmt)
 
 
 @main.command()
 @click.option("--path", default=None, help="Path to UProg.exe (or set UPROG_PATH).")
 @click.option("--wait", default=5.0, show_default=True, help="Seconds to wait for window.")
 @click.pass_context
-@_catch_errors
+@_safe
 def launch(ctx: click.Context, path: str | None, wait: float) -> None:
     """Launch UProg.exe if not already running."""
     win = core.launch(path=path, timeout=wait)
-    _render(ctx, win, lambda w: click.echo(f"{w['status']}: {w['title']}"))
+    _out(ctx, win, lambda w: click.echo(f"{w['status']}: {w['title']}"))
 
 
 @main.command()
@@ -107,12 +119,12 @@ def launch(ctx: click.Context, path: str | None, wait: float) -> None:
 )
 @click.option("--all", "include_all", is_flag=True, help="Include non-interactive container controls.")
 @click.pass_context
-@_catch_errors
+@_safe
 def inspect(ctx: click.Context, depth: int, include_all: bool) -> None:
     """List visible controls in the UProg window."""
-    controls = core.inspect_controls(include_all=include_all, depth=depth)
+    controls = core.inspect(include_all=include_all, depth=depth)
 
-    def format_controls(rows: list[dict[str, Any]]) -> None:
+    def fmt(rows: list[dict[str, Any]]) -> None:
         click.echo(f"Controls ({len(rows)}):")
         for r in rows:
             parent = f" parent={r['parent']!r}" if r.get("parent") else ""
@@ -120,17 +132,14 @@ def inspect(ctx: click.Context, depth: int, include_all: bool) -> None:
             extra = f" help={r['help']!r}" if r.get("help") else ""
             click.echo(f"  [{r['index']}] {r['type']}: name={r['name']!r}{current}{parent}{extra}")
 
-    _render(ctx, controls, format_controls)
+    _out(ctx, controls, fmt)
 
 
 @main.command("click")
-@click.option("--index", "-i", type=int, default=None, help="Control index from inspect.")
-@click.option("--name", "-n", type=str, default=None, help="Control name (exact or substring).")
-@click.option("--depth", "-d", type=int, default=DEFAULT_DEPTH, show_default=True, help="UI scan depth.")
-@click.option("--all", "include_all", is_flag=True, help="Search across all controls.")
+@_target_opts
 @click.pass_context
-@_catch_errors
-def single_click(
+@_safe
+def tap(
     ctx: click.Context,
     index: int | None,
     name: str | None,
@@ -138,8 +147,8 @@ def single_click(
     include_all: bool,
 ) -> None:
     """Click a button, menu item, tab, or tree item."""
-    event = core.click_control(index=index, name=name, double=False, include_all=include_all, depth=depth)
-    _render(
+    event = core.click(index=index, name=name, double=False, include_all=include_all, depth=depth)
+    _out(
         ctx,
         event,
         lambda e: click.echo(f"Clicked [{e['control']['index']}] {e['control']['type']} {e['control']['name']!r}"),
@@ -147,12 +156,9 @@ def single_click(
 
 
 @main.command("double-click")
-@click.option("--index", "-i", type=int, default=None, help="Control index from inspect.")
-@click.option("--name", "-n", type=str, default=None, help="Control name (exact or substring).")
-@click.option("--depth", "-d", type=int, default=DEFAULT_DEPTH, show_default=True, help="UI scan depth.")
-@click.option("--all", "include_all", is_flag=True, help="Search across all controls.")
+@_target_opts
 @click.pass_context
-@_catch_errors
+@_safe
 def double_click(
     ctx: click.Context,
     index: int | None,
@@ -161,8 +167,8 @@ def double_click(
     include_all: bool,
 ) -> None:
     """Double-click a tree item or list entry."""
-    event = core.click_control(index=index, name=name, double=True, include_all=include_all, depth=depth)
-    _render(
+    event = core.click(index=index, name=name, double=True, include_all=include_all, depth=depth)
+    _out(
         ctx,
         event,
         lambda e: click.echo(f"Double-clicked [{e['control']['index']}] {e['control']['name']!r}"),
@@ -170,13 +176,10 @@ def double_click(
 
 
 @main.command("set-text")
-@click.option("--index", "-i", type=int, default=None, help="Control index from inspect.")
-@click.option("--name", "-n", type=str, default=None, help="Control name (exact or substring).")
-@click.option("--depth", "-d", type=int, default=DEFAULT_DEPTH, show_default=True, help="UI scan depth.")
-@click.option("--all", "include_all", is_flag=True, help="Search across all controls.")
+@_target_opts
 @click.argument("text")
 @click.pass_context
-@_catch_errors
+@_safe
 def set_text(
     ctx: click.Context,
     index: int | None,
@@ -186,8 +189,8 @@ def set_text(
     text: str,
 ) -> None:
     """Set text in an input field."""
-    event = core.fill_control(text=text, index=index, name=name, include_all=include_all, depth=depth)
-    _render(ctx, event, lambda e: click.echo(f"Set text on [{e['control']['index']}] -> {e['value']!r}"))
+    event = core.fill(text=text, index=index, name=name, include_all=include_all, depth=depth)
+    _out(ctx, event, lambda e: click.echo(f"Set text on [{e['control']['index']}] -> {e['value']!r}"))
 
 
 @main.command("type")
@@ -198,8 +201,8 @@ def set_text(
 @click.option("--clear", is_flag=True, help="Clear existing field text before pasting.")
 @click.argument("text")
 @click.pass_context
-@_catch_errors
-def type_text(
+@_safe
+def paste(
     ctx: click.Context,
     index: int | None,
     name: str | None,
@@ -209,17 +212,14 @@ def type_text(
     text: str,
 ) -> None:
     """Paste arbitrary Unicode/Cyrillic text or file paths via clipboard."""
-    event = core.paste_text(text=text, enter=enter, clear=clear, index=index, name=name, depth=depth)
-    _render(ctx, event, lambda e: click.echo(f"Typed: {e['text']!r}"))
+    event = core.paste(text=text, enter=enter, clear=clear, index=index, name=name, depth=depth)
+    _out(ctx, event, lambda e: click.echo(f"Typed: {e['text']!r}"))
 
 
 @main.command()
-@click.option("--index", "-i", type=int, default=None, help="Control index from inspect.")
-@click.option("--name", "-n", type=str, default=None, help="Control name (exact or substring).")
-@click.option("--depth", "-d", type=int, default=DEFAULT_DEPTH, show_default=True, help="UI scan depth.")
-@click.option("--all", "include_all", is_flag=True, help="Search across all controls.")
+@_target_opts
 @click.pass_context
-@_catch_errors
+@_safe
 def read(
     ctx: click.Context,
     index: int | None,
@@ -228,76 +228,76 @@ def read(
     include_all: bool,
 ) -> None:
     """Read text from a control."""
-    content = core.read_control(index=index, name=name, include_all=include_all, depth=depth)
-    _render(ctx, content, lambda c: click.echo(c["text"]))
+    content = core.read(index=index, name=name, include_all=include_all, depth=depth)
+    _out(ctx, content, lambda c: click.echo(c["text"]))
 
 
-@main.command("keys")
+@main.command()
 @click.argument("sequence")
 @click.pass_context
-@_catch_errors
-def press_keys(ctx: click.Context, sequence: str) -> None:
+@_safe
+def keys(ctx: click.Context, sequence: str) -> None:
     """Send keystrokes to UProg (e.g. '{TAB}', '{ENTER}', '^o')."""
-    event = core.send_keys(sequence)
-    _render(ctx, event, lambda e: click.echo(f"Sent keys: {e['keys']}"))
+    event = core.keys(sequence)
+    _out(ctx, event, lambda e: click.echo(f"Sent keys: {e['keys']}"))
 
 
 @main.command("open")
 @click.argument("file_path")
 @click.option("--delay", default=0.8, show_default=True, help="Seconds to wait for Open dialog.")
 @click.pass_context
-@_catch_errors
+@_safe
 def open_file(ctx: click.Context, file_path: str, delay: float) -> None:
     """Open a .cnu configuration file inside UProg."""
-    event = core.open_cnu(path=file_path, delay=delay)
-    _render(ctx, event, lambda e: click.echo(f"Opened: {e['path']}"))
+    event = core.open_file(path=file_path, delay=delay)
+    _out(ctx, event, lambda e: click.echo(f"Opened: {e['path']}"))
 
 
 @main.command("save")
 @click.argument("file_path", required=False, default=None)
 @click.option("--delay", default=0.8, show_default=True, help="Seconds to wait for Save dialog.")
 @click.pass_context
-@_catch_errors
+@_safe
 def save_file(ctx: click.Context, file_path: str | None, delay: float) -> None:
     """Save current configuration in UProg (optionally to FILE_PATH)."""
-    event = core.save_cnu(path=file_path, delay=delay)
-    _render(ctx, event, lambda e: click.echo(f"Saved: {e['path'] or '(active file)'}"))
+    event = core.save_file(path=file_path, delay=delay)
+    _out(ctx, event, lambda e: click.echo(f"Saved: {e['path'] or '(active file)'}"))
 
 
 @main.group("cnu")
-def cnu_group() -> None:
+def cnu_cmd() -> None:
     """Inspect, generate, and manage Bolid .cnu configuration files directly."""
 
 
-@cnu_group.command("templates")
+@cnu_cmd.command()
 @click.option("--based", default=None, help="Path to BASED.CNU (auto-detected if omitted).")
 @click.option("--type", "device_type", type=int, default=None, help="Filter by DeviceType code.")
 @click.pass_context
-@_catch_errors
-def show_templates(ctx: click.Context, based: str | None, device_type: int | None) -> None:
+@_safe
+def templates(ctx: click.Context, based: str | None, device_type: int | None) -> None:
     """List device templates from UProg's BASED.CNU."""
-    templates = cnu.list_templates(based_path=based, device_type=device_type)
+    rows = cnu.templates(based=based, device_type=device_type)
 
-    def format_templates(rows: list[dict[str, Any]]) -> None:
-        click.echo(f"Templates ({len(rows)}):")
-        for r in rows:
+    def fmt(items_list: list[dict[str, Any]]) -> None:
+        click.echo(f"Templates ({len(items_list)}):")
+        for r in items_list:
             click.echo(
                 f"  [{r['section']}] DeviceType={r['device_type']} "
                 f"Version={r['device_version']} Length={r['length']} Lines={r['line_count']}"
             )
 
-    _render(ctx, templates, format_templates)
+    _out(ctx, rows, fmt)
 
 
-@cnu_group.command("read")
+@cnu_cmd.command("read")
 @click.argument("file_path")
 @click.pass_context
-@_catch_errors
+@_safe
 def read_cnu(ctx: click.Context, file_path: str) -> None:
     """Parse and display devices inside a .cnu file."""
-    devices = cnu.parse_file(file_path)
+    devices = cnu.load(file_path)
 
-    def format_devices(rows: list[dict[str, Any]]) -> None:
+    def fmt(rows: list[dict[str, Any]]) -> None:
         click.echo(f"Devices ({len(rows)}):")
         for r in rows:
             click.echo(
@@ -305,10 +305,10 @@ def read_cnu(ctx: click.Context, file_path: str) -> None:
                 f"Version={r['device_version']} Length={r['length']} Lines={r['line_count']}"
             )
 
-    _render(ctx, devices, format_devices)
+    _out(ctx, devices, fmt)
 
 
-@cnu_group.command("create")
+@cnu_cmd.command("create")
 @click.argument("file_path")
 @click.option("--type", "device_type", type=int, required=True, help="Bolid DeviceType code (e.g. 14 for C2000-4).")
 @click.option("--address", "-a", type=int, default=1, show_default=True, help="RS-485 device address (1..127).")
@@ -316,7 +316,7 @@ def read_cnu(ctx: click.Context, file_path: str) -> None:
 @click.option("--based", default=None, help="Optional path to BASED.CNU template file.")
 @click.option("--append", is_flag=True, help="Append device to existing .cnu file instead of overwriting.")
 @click.pass_context
-@_catch_errors
+@_safe
 def create_cnu(
     ctx: click.Context,
     file_path: str,
@@ -327,15 +327,15 @@ def create_cnu(
     append: bool,
 ) -> None:
     """Create a .cnu configuration file (virtual board) from BASED.CNU or defaults."""
-    created = cnu.create_board(
+    created = cnu.create(
         output=file_path,
         device_type=device_type,
         address=address,
         version=version,
-        based_path=based,
+        based=based,
         append=append,
     )
-    _render(
+    _out(
         ctx,
         created,
         lambda c: click.echo(
@@ -345,41 +345,13 @@ def create_cnu(
     )
 
 
-@main.command("guide")
+@main.command()
 @click.pass_context
-def show_guide(ctx: click.Context) -> None:
+def guide(ctx: click.Context) -> None:
     """Show AI agent workflow playbook for operating UProg and .cnu files."""
-    playbook = {
-        "rules": [
-            "Always run commands via cli-anything-uprog --json <subcommand>; never write temporary .py scripts.",
-            "Re-run 'inspect' after every click on a menu, tab, tree node, or dialog button because UProg dynamically rebuilds controls.",
-            "Modal dialogs opened by UProg appear at the top of 'inspect' and in 'status.dialogs'.",
-            "Always use 'type' (clipboard paste) instead of 'keys' for Cyrillic text or Windows file paths containing backslashes.",
-        ],
-        "workflows": {
-            "offline_cnu_board": [
-                "cli-anything-uprog --json cnu templates",
-                "cli-anything-uprog --json cnu create board.cnu --type 14 --address 1",
-                "cli-anything-uprog --json cnu read board.cnu",
-                "cli-anything-uprog --json open board.cnu",
-            ],
-            "live_device_rs485": [
-                "cli-anything-uprog --json status",
-                "cli-anything-uprog --json launch",
-                "cli-anything-uprog --json inspect",
-                "cli-anything-uprog --json double-click --name COM1",
-                "cli-anything-uprog --json inspect",
-            ],
-            "edit_and_save": [
-                "cli-anything-uprog --json click --name <tab_or_button>",
-                "cli-anything-uprog --json inspect",
-                "cli-anything-uprog --json set-text --index <idx> <new_text>",
-                "cli-anything-uprog --json save output.cnu",
-            ],
-        },
-    }
+    playbook = mcp_server.PLAYBOOK
 
-    def format_guide(g: dict[str, Any]) -> None:
+    def fmt(g: dict[str, Any]) -> None:
         click.echo("Agent Rules:")
         for rule in g["rules"]:
             click.echo(f"  - {rule}")
@@ -389,12 +361,26 @@ def show_guide(ctx: click.Context) -> None:
             for step in steps:
                 click.echo(f"    {step}")
 
-    _render(ctx, playbook, format_guide)
+    _out(ctx, playbook, fmt)
 
 
-@main.command("repl")
+@main.command()
+def mcp() -> None:
+    """Start Model Context Protocol (MCP) server over stdio."""
+    mcp_server.serve()
+
+
+@main.command("mcp-config")
+@click.option("--python", "python_exe", default=None, help="Override Python executable path in generated config.")
+def mcp_config(python_exe: str | None) -> None:
+    """Print ready-to-paste mcpServers JSON configuration for AI clients."""
+    cfg = mcp_server.config(python_exe=python_exe)
+    click.echo(json.dumps(cfg, ensure_ascii=False, indent=2))
+
+
+@main.command()
 @click.pass_context
-def start_repl(ctx: click.Context) -> None:
+def repl(ctx: click.Context) -> None:
     """Start interactive REPL session."""
     click.echo("cli-anything-uprog REPL (type 'help' or 'exit')")
     while True:

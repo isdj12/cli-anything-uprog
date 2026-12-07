@@ -11,7 +11,7 @@ from .core import DEFAULT_PATHS, UProgError
 ROW_WIDTH = 32
 
 
-def find_based(path: str | None = None) -> Path:
+def based_path(path: str | None = None) -> Path:
     """Locate BASED.CNU from explicit path, UPROG_PATH, or default UProg dirs."""
     candidates: list[Path] = []
     if path:
@@ -28,7 +28,6 @@ def find_based(path: str | None = None) -> Path:
     for candidate in candidates:
         if candidate.is_file():
             return candidate
-        # Case-insensitive check on non-Windows filesystems
         if candidate.parent.is_dir():
             for child in candidate.parent.iterdir():
                 if child.name.upper() == candidate.name.upper() and child.is_file():
@@ -39,21 +38,46 @@ def find_based(path: str | None = None) -> Path:
     )
 
 
-def _read_text(path: Path) -> str:
+def _read(path: Path) -> str:
     if not path.is_file():
         raise UProgError(f"File not found: {path}")
     raw = path.read_bytes()
-    for encoding in ("utf-8-sig", "cp1251", "latin-1"):
+    for enc in ("utf-8-sig", "cp1251", "latin-1"):
         try:
-            return raw.decode(encoding)
+            return raw.decode(enc)
         except UnicodeDecodeError:
             continue
     return raw.decode("utf-8", errors="replace")
 
 
-def parse_file(path: str | Path) -> list[dict[str, Any]]:
+def _int(text: str | None, default: int = 0) -> int:
+    if text is None:
+        return default
+    try:
+        return int(text.strip())
+    except ValueError:
+        return default
+
+
+def _section(raw: dict[str, Any]) -> dict[str, Any]:
+    fields: dict[str, str] = raw["fields"]
+    counted = sum(1 for k in fields if k.startswith("Line") and k[4:].isdigit())
+    line_count = _int(fields.get("LineCount"), 0) or counted
+
+    return {
+        "section": raw["section"],
+        "device_type": _int(fields.get("DeviceType")),
+        "device_version": _int(fields.get("DeviceVersion")),
+        "address": _int(fields.get("Address"), 1),
+        "length": _int(fields.get("LengthConfiguration")),
+        "line_count": line_count,
+        "fields": fields,
+    }
+
+
+def load(path: str | Path) -> list[dict[str, Any]]:
     """Parse all device sections from a .cnu or BASED.CNU file."""
-    text = _read_text(Path(path))
+    text = _read(Path(path))
     devices: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
 
@@ -63,7 +87,7 @@ def parse_file(path: str | Path) -> list[dict[str, Any]]:
             continue
         if line.startswith("[") and line.endswith("]"):
             if current is not None:
-                devices.append(_finalize_section(current))
+                devices.append(_section(current))
             current = {"section": line[1:-1].strip(), "fields": {}}
             continue
         if current is not None and "=" in line:
@@ -71,48 +95,18 @@ def parse_file(path: str | Path) -> list[dict[str, Any]]:
             current["fields"][key.strip()] = val.strip()
 
     if current is not None:
-        devices.append(_finalize_section(current))
+        devices.append(_section(current))
     return devices
 
 
-def _parse_int(text: str | None, default: int = 0) -> int:
-    if text is None:
-        return default
-    try:
-        return int(text.strip())
-    except ValueError:
-        return default
-
-
-def _finalize_section(raw: dict[str, Any]) -> dict[str, Any]:
-    fields: dict[str, str] = raw["fields"]
-    line_count = _parse_int(fields.get("LineCount"), 0)
-    lines: list[str] = []
-    for idx in range(1, line_count + 1):
-        key = f"Line{idx}"
-        if key in fields:
-            lines.append(fields[key])
-
-    return {
-        "section": raw["section"],
-        "device_type": _parse_int(fields.get("DeviceType")),
-        "device_version": _parse_int(fields.get("DeviceVersion")),
-        "address": _parse_int(fields.get("Address"), 1),
-        "length": _parse_int(fields.get("LengthConfiguration")),
-        "line_count": line_count or len(lines),
-        "fields": fields,
-    }
-
-
-def list_templates(
-    based_path: str | None = None,
+def templates(
+    based: str | None = None,
     device_type: int | None = None,
 ) -> list[dict[str, Any]]:
     """List device templates available in BASED.CNU."""
-    resolved = find_based(based_path)
-    templates = parse_file(resolved)
+    rows = load(based_path(based))
     if device_type is not None:
-        templates = [t for t in templates if t["device_type"] == device_type]
+        rows = [t for t in rows if t["device_type"] == device_type]
     return [
         {
             "section": t["section"],
@@ -122,41 +116,40 @@ def list_templates(
             "length": t["length"],
             "line_count": t["line_count"],
         }
-        for t in templates
+        for t in rows
     ]
 
 
-def build_device(
+def device(
     device_type: int,
     address: int = 1,
     version: int | None = None,
     length: int = 145,
-    based_path: str | None = None,
+    based: str | None = None,
 ) -> dict[str, Any]:
     """Build a device configuration dict from BASED.CNU template or defaults."""
     if not 1 <= address <= 127:
         raise UProgError(f"RS-485 address must be in 1..127 (got {address}).")
 
-    template_fields: dict[str, str] | None = None
+    tpl_fields: dict[str, str] | None = None
     try:
-        resolved = find_based(based_path)
-        for tpl in parse_file(resolved):
+        for tpl in load(based_path(based)):
             if tpl["device_type"] == device_type:
                 if version is None or tpl["device_version"] == version:
-                    template_fields = dict(tpl["fields"])
+                    tpl_fields = dict(tpl["fields"])
                     break
-                if template_fields is None:
-                    template_fields = dict(tpl["fields"])
+                if tpl_fields is None:
+                    tpl_fields = dict(tpl["fields"])
     except UProgError:
-        if based_path:
+        if based:
             raise
 
-    if template_fields is not None:
-        template_fields["DeviceType"] = str(device_type)
+    if tpl_fields is not None:
+        tpl_fields["DeviceType"] = str(device_type)
         if version is not None:
-            template_fields["DeviceVersion"] = str(version)
-        template_fields["Address"] = str(address)
-        return _finalize_section({"section": str(address), "fields": template_fields})
+            tpl_fields["DeviceVersion"] = str(version)
+        tpl_fields["Address"] = str(address)
+        return _section({"section": str(address), "fields": tpl_fields})
 
     ver = version if version is not None else 100
     total = max(length, 1)
@@ -177,10 +170,10 @@ def build_device(
     for idx, row in enumerate(rows, start=1):
         fields[f"Line{idx}"] = "  ".join(str(b) for b in row) + "  "
     fields["LineCount"] = str(len(rows))
-    return _finalize_section({"section": str(address), "fields": fields})
+    return _section({"section": str(address), "fields": fields})
 
 
-def format_cnu(devices: list[dict[str, Any]]) -> str:
+def dump(devices: list[dict[str, Any]]) -> str:
     """Serialize device sections into UProg .cnu INI format."""
     blocks: list[str] = [""]
     for idx, dev in enumerate(devices, start=1):
@@ -192,38 +185,35 @@ def format_cnu(devices: list[dict[str, Any]]) -> str:
     return "\r\n".join(blocks)
 
 
-def write_file(path: str | Path, devices: list[dict[str, Any]]) -> Path:
+def save(path: str | Path, devices: list[dict[str, Any]]) -> Path:
     """Write device sections to a .cnu file using Windows CRLF line endings."""
     out = Path(path).expanduser().resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
-    content = format_cnu(devices)
-    out.write_bytes(content.encode("cp1251", errors="replace"))
+    out.write_bytes(dump(devices).encode("cp1251", errors="replace"))
     return out
 
 
-def create_board(
+def create(
     output: str | Path,
     device_type: int,
     address: int = 1,
     version: int | None = None,
-    based_path: str | None = None,
+    based: str | None = None,
     append: bool = False,
 ) -> dict[str, Any]:
     """Create or append a device section in a .cnu file."""
     target = Path(output).expanduser()
-    existing: list[dict[str, Any]] = []
-    if append and target.is_file():
-        existing = parse_file(target)
+    existing = load(target) if (append and target.is_file()) else []
 
-    dev = build_device(
+    dev = device(
         device_type=device_type,
         address=address,
         version=version,
-        based_path=based_path,
+        based=based,
     )
     dev["section"] = str(len(existing) + 1)
     existing.append(dev)
-    saved = write_file(target, existing)
+    saved = save(target, existing)
     return {
         "path": str(saved),
         "devices": len(existing),
@@ -236,4 +226,3 @@ def create_board(
             "line_count": dev["line_count"],
         },
     }
-

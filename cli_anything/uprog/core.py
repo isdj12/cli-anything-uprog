@@ -38,7 +38,7 @@ class UProgError(RuntimeError):
     """Raised when UProg cannot be found or automated."""
 
 
-def _load_uia() -> tuple[Any, Any, Any]:
+def _uia() -> tuple[Any, Any, Any]:
     if os.name != "nt":
         raise UProgError("UProg GUI automation requires Windows (os.name == 'nt').")
     try:
@@ -50,30 +50,17 @@ def _load_uia() -> tuple[Any, Any, Any]:
     return Application, Desktop, keyboard
 
 
-def _is_target_title(title: str, exact: bool) -> bool:
+def _is_uprog(title: str, exact: bool) -> bool:
     low = title.strip().lower()
     if exact:
         return low == "uprog"
     return "uprog" in low and "cli-anything" not in low
 
 
-def _copy_clipboard(text: str) -> None:
-    """Place Unicode text into the Windows clipboard."""
+def _clip(text: str) -> None:
+    """Place Unicode text into the Windows clipboard via Win32 ctypes."""
     if os.name != "nt":
         raise UProgError("Clipboard automation requires Windows (os.name == 'nt').")
-
-    try:
-        import win32clipboard  # type: ignore[import-not-found]
-
-        win32clipboard.OpenClipboard()
-        try:
-            win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardText(text, win32clipboard.CF_UNICODETEXT)
-        finally:
-            win32clipboard.CloseClipboard()
-        return
-    except ImportError:
-        pass
 
     import ctypes
     from ctypes import wintypes
@@ -86,6 +73,8 @@ def _copy_clipboard(text: str) -> None:
 
     kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
     kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalFree.restype = wintypes.HGLOBAL
     kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
     kernel32.GlobalLock.restype = ctypes.c_void_p
     kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
@@ -105,51 +94,66 @@ def _copy_clipboard(text: str) -> None:
         raise UProgError("Failed to allocate clipboard memory.")
     ptr = kernel32.GlobalLock(hmem)
     if not ptr:
+        kernel32.GlobalFree(hmem)
         raise UProgError("Failed to lock clipboard memory.")
     try:
         ctypes.memmove(ptr, raw, len(raw))
     finally:
         kernel32.GlobalUnlock(hmem)
 
-    if not user32.OpenClipboard(None):
+    opened = False
+    for _ in range(5):
+        if user32.OpenClipboard(None):
+            opened = True
+            break
+        time.sleep(0.02)
+    if not opened:
+        kernel32.GlobalFree(hmem)
         raise UProgError("Failed to open Windows clipboard.")
+
+    transferred = False
     try:
         user32.EmptyClipboard()
         if not user32.SetClipboardData(cf_unicodetext, hmem):
             raise UProgError("Failed to write text to clipboard.")
+        transferred = True
     finally:
         user32.CloseClipboard()
+        if not transferred:
+            kernel32.GlobalFree(hmem)
 
 
-def _find_dialogs(main_win: Any, windows: list[Any]) -> list[Any]:
+def _dialogs(main_win: Any) -> list[Any]:
     """Return active popup/modal windows belonging to the same UProg process."""
     try:
+        _, Desktop, _ = _uia()
         pid = main_win.process_id()
+        windows = Desktop(backend="uia").windows()
     except Exception:
         return []
-    dialogs: list[Any] = []
+    found: list[Any] = []
     for win in windows:
         try:
             if win.handle != main_win.handle and win.process_id() == pid and win.is_visible():
-                dialogs.append(win)
+                found.append(win)
         except Exception:
             continue
-    return dialogs
+    return found
 
 
-def find_window() -> Any:
+def window() -> Any:
     """Locate the running UProg top-level window via UIA."""
-    Application, Desktop, _ = _load_uia()
+    Application, Desktop, _ = _uia()
     windows = Desktop(backend="uia").windows()
     for exact in (True, False):
         for win in windows:
-            if _is_target_title(win.window_text() or "", exact=exact):
+            if _is_uprog(win.window_text() or "", exact=exact):
                 app = Application(backend="uia").connect(handle=win.handle)
                 return app.window(handle=win.handle)
     raise UProgError("UProg window not found. Run 'cli-anything-uprog launch' first.")
 
 
-def find_exe(path: str | None = None) -> str:
+def exe_path(path: str | None = None) -> str:
     """Resolve UProg.exe path from explicit argument, env var, or defaults."""
     candidates = [
         path,
@@ -167,7 +171,7 @@ def find_exe(path: str | None = None) -> str:
 def launch(path: str | None = None, timeout: float = 2.0) -> dict[str, Any]:
     """Start UProg.exe if not already running and return window metadata."""
     try:
-        win = find_window()
+        win = window()
         return {
             "status": "already_running",
             "title": win.window_text(),
@@ -176,25 +180,25 @@ def launch(path: str | None = None, timeout: float = 2.0) -> dict[str, Any]:
     except UProgError:
         pass
 
-    exe_path = find_exe(path)
-    subprocess.Popen([exe_path], cwd=str(Path(exe_path).parent))
+    binary = exe_path(path)
+    subprocess.Popen([binary], cwd=str(Path(binary).parent))
     deadline = time.time() + max(timeout, 1.0)
     while time.time() < deadline:
         try:
-            win = find_window()
+            win = window()
             return {
                 "status": "launched",
-                "path": exe_path,
+                "path": binary,
                 "title": win.window_text(),
                 "handle": win.handle,
             }
         except UProgError:
             time.sleep(0.3)
 
-    raise UProgError(f"Started {exe_path}, but UProg window did not appear in time.")
+    raise UProgError(f"Started {binary}, but UProg window did not appear in time.")
 
 
-def _describe_control(el: Any, index: int, parent: str = "") -> dict[str, Any]:
+def _meta(el: Any, index: int, parent: str = "") -> dict[str, Any]:
     uia = el.element_info
     rect = uia.rectangle
     ct = uia.control_type or ""
@@ -226,7 +230,7 @@ def _describe_control(el: Any, index: int, parent: str = "") -> dict[str, Any]:
     return desc
 
 
-def _walk_controls(root: Any, max_depth: int) -> list[tuple[Any, str]]:
+def _walk(root: Any, max_depth: int) -> list[tuple[Any, str]]:
     """Breadth-first walk via children() so deep VCL tables never hang inspect."""
     if max_depth <= 0:
         return [(el, "") for el in root.descendants()]
@@ -248,46 +252,39 @@ def _walk_controls(root: Any, max_depth: int) -> list[tuple[Any, str]]:
     return collected
 
 
-def _active_roots(main_win: Any) -> list[tuple[Any, str]]:
+def _roots(main_win: Any) -> list[tuple[Any, str]]:
     """Return active same-process modal dialogs first, followed by main window."""
-    roots: list[tuple[Any, str]] = []
-    try:
-        _, Desktop, _ = _load_uia()
-        for dlg in _find_dialogs(main_win, Desktop(backend="uia").windows()):
-            dlg_title = (dlg.window_text() or "Dialog").strip()
-            roots.append((dlg, dlg_title))
-    except Exception:
-        pass
+    roots = [(dlg, (dlg.window_text() or "Dialog").strip()) for dlg in _dialogs(main_win)]
     roots.append((main_win, ""))
     return roots
 
 
-def _scan_controls(
+def _scan(
     win: Any,
     include_all: bool = False,
     depth: int = DEFAULT_DEPTH,
 ) -> list[tuple[Any, dict[str, Any]]]:
     controls: list[tuple[Any, dict[str, Any]]] = []
-    for root, root_label in _active_roots(win):
-        for el, parent in _walk_controls(root, max_depth=depth):
+    for root, root_label in _roots(win):
+        for el, parent in _walk(root, max_depth=depth):
             ct = el.element_info.control_type or ""
             if not include_all and ct not in INTERACTIVE_TYPES:
                 continue
             owner = parent or root_label
-            controls.append((el, _describe_control(el, len(controls), parent=owner)))
+            controls.append((el, _meta(el, len(controls), parent=owner)))
     return controls
 
 
-def inspect_controls(
+def inspect(
     include_all: bool = False,
     depth: int = DEFAULT_DEPTH,
 ) -> list[dict[str, Any]]:
     """Return UI controls in the active UProg window up to the given depth."""
-    win = find_window()
-    return [meta for _, meta in _scan_controls(win, include_all=include_all, depth=depth)]
+    win = window()
+    return [meta for _, meta in _scan(win, include_all=include_all, depth=depth)]
 
 
-def _match_by_name(
+def _by_name(
     controls: list[tuple[Any, dict[str, Any]]],
     name: str,
 ) -> tuple[Any, dict[str, Any]] | None:
@@ -301,7 +298,7 @@ def _match_by_name(
     return None
 
 
-def _find_control(
+def _find(
     index: int | None,
     name: str | None,
     include_all: bool = False,
@@ -310,8 +307,8 @@ def _find_control(
     if index is None and not name:
         raise UProgError("Specify either --index or --name.")
 
-    win = find_window()
-    controls = _scan_controls(win, include_all=include_all, depth=depth)
+    win = window()
+    controls = _scan(win, include_all=include_all, depth=depth)
 
     if index is not None:
         if 0 <= index < len(controls):
@@ -319,20 +316,20 @@ def _find_control(
         raise UProgError(f"Control index {index} out of range (0..{len(controls) - 1}).")
 
     assert name is not None
-    found = _match_by_name(controls, name)
+    found = _by_name(controls, name)
     if found is not None:
         return found
 
     if 0 < depth < DEEP_FALLBACK_DEPTH:
-        deeper = _scan_controls(win, include_all=include_all, depth=DEEP_FALLBACK_DEPTH)
-        found = _match_by_name(deeper, name)
+        deeper = _scan(win, include_all=include_all, depth=DEEP_FALLBACK_DEPTH)
+        found = _by_name(deeper, name)
         if found is not None:
             return found
 
     raise UProgError(f"No control matching name {name!r} found.")
 
 
-def click_control(
+def click(
     index: int | None = None,
     name: str | None = None,
     double: bool = False,
@@ -340,7 +337,7 @@ def click_control(
     depth: int = DEFAULT_DEPTH,
 ) -> dict[str, Any]:
     """Click (or double-click) a control in UProg."""
-    el, meta = _find_control(index=index, name=name, include_all=include_all, depth=depth)
+    el, meta = _find(index=index, name=name, include_all=include_all, depth=depth)
     if double:
         el.double_click_input()
     else:
@@ -348,7 +345,7 @@ def click_control(
     return {"action": "double_click" if double else "click", "control": meta}
 
 
-def fill_control(
+def fill(
     text: str,
     index: int | None = None,
     name: str | None = None,
@@ -356,18 +353,38 @@ def fill_control(
     depth: int = DEFAULT_DEPTH,
 ) -> dict[str, Any]:
     """Fill text into an input control (with clipboard fallback for Cyrillic)."""
-    el, meta = _find_control(index=index, name=name, include_all=include_all, depth=depth)
+    el, meta = _find(index=index, name=name, include_all=include_all, depth=depth)
     el.set_focus()
     try:
         el.set_edit_text(text)
     except Exception:
-        _, _, keyboard = _load_uia()
-        _copy_clipboard(text)
+        _, _, keyboard = _uia()
+        _clip(text)
         keyboard.send_keys("^a^v")
     return {"action": "set_text", "value": text, "control": meta}
 
 
-def paste_text(
+def _focus() -> Any:
+    """Focus active modal dialog of UProg if open, otherwise main UProg window."""
+    Application, _, _ = _uia()
+    main_win = window()
+    dialogs = _dialogs(main_win)
+    if dialogs:
+        try:
+            dlg_app = Application(backend="uia").connect(handle=dialogs[0].handle)
+            target = dlg_app.window(handle=dialogs[0].handle)
+            target.set_focus()
+            return target
+        except Exception:
+            pass
+    try:
+        main_win.set_focus()
+    except Exception:
+        pass
+    return main_win
+
+
+def paste(
     text: str,
     enter: bool = False,
     clear: bool = False,
@@ -376,16 +393,15 @@ def paste_text(
     depth: int = DEFAULT_DEPTH,
 ) -> dict[str, Any]:
     """Paste Unicode/Cyrillic text or file paths via Windows clipboard."""
-    _, _, keyboard = _load_uia()
+    _, _, keyboard = _uia()
     control_meta: dict[str, Any] | None = None
     if index is not None or name:
-        el, control_meta = _find_control(index=index, name=name, depth=depth)
+        el, control_meta = _find(index=index, name=name, depth=depth)
         el.set_focus()
     else:
-        win = find_window()
-        win.set_focus()
+        _focus()
 
-    _copy_clipboard(text)
+    _clip(text)
     if clear:
         keyboard.send_keys("^a{BACKSPACE}")
     keyboard.send_keys("^v")
@@ -399,14 +415,14 @@ def paste_text(
     return out
 
 
-def read_control(
+def read(
     index: int | None = None,
     name: str | None = None,
     include_all: bool = False,
     depth: int = DEFAULT_DEPTH,
 ) -> dict[str, Any]:
     """Read text from a control."""
-    el, meta = _find_control(index=index, name=name, include_all=include_all, depth=depth)
+    el, meta = _find(index=index, name=name, include_all=include_all, depth=depth)
     text = (el.window_text() or "").strip()
     if not text:
         try:
@@ -416,56 +432,55 @@ def read_control(
     return {"action": "read", "text": text, "control": meta}
 
 
-def send_keys(keys: str) -> dict[str, Any]:
-    """Focus UProg window and send keystrokes (pywinauto send_keys syntax)."""
-    _, _, keyboard = _load_uia()
-    win = find_window()
-    win.set_focus()
-    keyboard.send_keys(keys, with_spaces=True)
-    return {"action": "keys", "keys": keys}
+def keys(seq: str) -> dict[str, Any]:
+    """Focus active UProg window/dialog and send keystrokes (pywinauto syntax)."""
+    _, _, keyboard = _uia()
+    _focus()
+    keyboard.send_keys(seq, with_spaces=True)
+    return {"action": "keys", "keys": seq}
 
 
-def open_cnu(path: str, delay: float = 0.8) -> dict[str, Any]:
+def _send_path(keyboard: Any, path: Path, delay: float) -> None:
+    time.sleep(max(delay, 0.2))
+    _clip(str(path))
+    keyboard.send_keys("^v")
+    time.sleep(0.15)
+    keyboard.send_keys("{ENTER}")
+
+
+def open_file(path: str, delay: float = 0.8) -> dict[str, Any]:
     """Open a .cnu file in UProg via Ctrl+O dialog and clipboard path paste."""
     resolved = Path(path).expanduser().resolve()
     if not resolved.is_file():
         raise UProgError(f"Configuration file not found: {resolved}")
 
     launch()
-    _, _, keyboard = _load_uia()
-    win = find_window()
+    _, _, keyboard = _uia()
+    win = window()
     win.set_focus()
     keyboard.send_keys("^o")
-    time.sleep(max(delay, 0.2))
-    _copy_clipboard(str(resolved))
-    keyboard.send_keys("^v")
-    time.sleep(0.15)
-    keyboard.send_keys("{ENTER}")
+    _send_path(keyboard, resolved, delay)
     return {"action": "open", "path": str(resolved)}
 
 
-def save_cnu(path: str | None = None, delay: float = 0.8) -> dict[str, Any]:
+def save_file(path: str | None = None, delay: float = 0.8) -> dict[str, Any]:
     """Save active UProg configuration (optionally specifying destination .cnu path)."""
-    _, _, keyboard = _load_uia()
-    win = find_window()
+    _, _, keyboard = _uia()
+    win = window()
     win.set_focus()
     keyboard.send_keys("^s")
     if path:
         resolved = Path(path).expanduser().resolve()
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        time.sleep(max(delay, 0.2))
-        _copy_clipboard(str(resolved))
-        keyboard.send_keys("^v")
-        time.sleep(0.15)
-        keyboard.send_keys("{ENTER}")
+        _send_path(keyboard, resolved, delay)
         return {"action": "save", "path": str(resolved)}
     return {"action": "save", "path": None}
 
 
-def check_status() -> dict[str, Any]:
+def status() -> dict[str, Any]:
     """Return running status, window title, open dialogs, and status bar text."""
     try:
-        win = find_window()
+        win = window()
     except UProgError as exc:
         return {
             "running": False,
@@ -473,18 +488,10 @@ def check_status() -> dict[str, Any]:
             "hint": "Run 'cli-anything-uprog --json launch' to start UProg.exe, or 'cli-anything-uprog --json cnu --help' for offline .cnu files.",
         }
 
-    dialogs: list[str] = []
-    try:
-        _, Desktop, _ = _load_uia()
-        dialogs = [
-            (d.window_text() or "Dialog").strip()
-            for d in _find_dialogs(win, Desktop(backend="uia").windows())
-        ]
-    except Exception:
-        pass
+    dialogs = [(d.window_text() or "Dialog").strip() for d in _dialogs(win)]
 
     status_texts: list[str] = []
-    for el, _ in _walk_controls(win, max_depth=3):
+    for el, _ in _walk(win, max_depth=3):
         if (el.element_info.control_type or "") == "StatusBar":
             try:
                 status_texts = [t.strip() for t in el.texts() if t and t.strip()]

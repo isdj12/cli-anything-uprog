@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cli-anything-uprog"
 version = "0.1.0"
-description = "Agent-native CLI harness for Bolid UProg (ISO Orion configurator)"
+description = "Agent-native CLI and MCP server for Bolid UProg (ISO Orion configurator)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -15,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 cli-anything-uprog = "cli_anything.uprog.uprog_cli:main"
+cli-anything-uprog-mcp = "cli_anything.uprog.mcp_server:serve"
 
 [tool.setuptools.packages.find]
 include = ["cli_anything*"]

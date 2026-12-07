@@ -17,7 +17,7 @@ If `cli-anything-uprog` is not in `PATH` (and `python -m cli_anything.uprog.upro
 pip install git+https://github.com/isdj12/cli-anything-uprog.git
 ```
 
-Use `python -m cli_anything.uprog.uprog_cli` if the Python `Scripts` directory is not in `PATH`. Run `cli-anything-uprog --json guide` anytime to get the built-in workflow playbook.
+Use `python -m cli_anything.uprog.uprog_cli` if the Python `Scripts` directory is not in `PATH`. Run `cli-anything-uprog --json guide` anytime to get the built-in workflow playbook, or `cli-anything-uprog mcp-config` to configure the built-in stdio MCP server (`uprog_*` tools).
 
 ## 1. Direct `.cnu` & Virtual Board Workflow (Fastest, No GUI Lag)
 
