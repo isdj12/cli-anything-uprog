@@ -1,250 +1,77 @@
-# Гайд: cli-anything-uprog
+# cli-anything-uprog
 
-## 1. Что это и зачем
+CLI-инструмент и MCP-сервер для управления программой **UProg** (НВП «Болид», ИСО «Орион») и файлами конфигураций `.cnu` через ИИ-агентов в Windows.
 
-**cli-anything-uprog** позволяет управлять программой **UProg** (НВП «Болид», система «Орион») не мышкой, а текстовыми командами или обычными фразами через ИИ-помощника.
+Вы подключаете сервер к ИИ-клиенту (Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity и др.) и пишете задачу обычным языком. Нейросеть сама вызывает нужные инструменты `uprog_*`.
 
-В пакет входят три части:
+## Требования
 
-| Часть | Что это | Для чего |
-|---|---|---|
-| **CLI** (`cli-anything-uprog`) | Программа для командной строки | Выполнять действия руками командами в терминале |
-| **MCP-сервер** (`cli-anything-uprog-mcp`) | «Мост» между ИИ и UProg | Чтобы нейросеть сама вызывала нужные действия |
-| **Навык** (`SKILL.md`) | Файл с инструкциями для ИИ | Чтобы ИИ знал, как работать с UProg (необязательно) |
+- Windows 10 / 11
+- UProg (`UProg.exe`)
+- Python 3.10+ (с галочкой `Add Python to PATH`)
+- Git (нужен для установки с GitHub)
 
-**Что умеет:**
-- создавать и читать файлы конфигураций `.cnu` **без запуска окна UProg** (по шаблонам `BASED.CNU`);
-- запускать UProg, открывать и сохранять `.cnu`;
-- «смотреть» на окно UProg, нажимать кнопки, вводить текст (в том числе кириллицу и пути).
-
-**Пример:** вы пишете ИИ «создай конфиг для прибора с адресом 1 и сохрани его в `C:\Users\Public\`», а он сам делает всё остальное.
-
----
-
-## 2. Что нужно перед началом
-
-### Минимум знаний
-- **CLI / командная строка**: окно, куда вводят текстовые команды. 
-- **UProg**: программа Болида для настройки приборов «Орион».
-- **Python**: язык программирования. 
-- **`.cnu`**: файл конфигурации прибора, который создаёт UProg.
-
-### Что должно стоять на компьютере
-
-| Что | Зачем | Где взять |
-|---|---|---|
-| **Windows 10 или 11** | Пакет работает только в нём | |
-| **UProg** (`UProg.exe`) | Это сама управляемая программа | Сайт НВП «Болид» (bolid.ru) |
-| **Python 3.10+** | Запуск пакета | python.org → Downloads. **При установке обязательно поставьте галочку `Add Python to PATH`** |
-| **Git** | Нужен, чтобы `pip` скачал пакет с GitHub | git-scm.com |
-| **ИИ-клиент** (для варианта с ИИ) | Antigravity, Claude Desktop, Claude Code, Cursor, Windsurf и т. п. | |
-| **Node.js** (только для необязательного шага с навыком) | Нужен для команды `npx` | nodejs.org |
-
-## 3. Установка
-
-Все команды вводятся в **PowerShell** на том же компьютере, где стоит UProg.
-
-**Шаг 1. Установите пакет.** Это обязательный шаг:
+## Установка
 
 ```powershell
 pip install git+https://github.com/isdj12/cli-anything-uprog.git
 ```
 
-Дождитесь окончания. Установятся и CLI, и MCP-сервер.
+Ставится и CLI, и MCP-сервер.
 
-**Шаг 2.  Установите навык для ИИ-агентов:**
+*(Необязательно)* Навык для агентских CLI (нужен Node.js):
 
 ```powershell
 npx skills add isdj12/cli-anything-uprog -g -y
 ```
 
-Он нужен, если вы работаете через агентские CLI, которые читают `SKILL.md`. Если подключаете MCP-сервер, можно пропустить: нужные инструкции сервер передаёт сам.
+## Подключение к ИИ
 
-
-## 4. Подключение к ИИ (MCP-сервер)
-
-Вот упрощённая версия раздела 4. Её можно вставить вместо старой.
-
----
-
-## 4. Подключение к ИИ (MCP-сервер)
-
-Этот шаг нужен, только если вы хотите управлять UProg обычными фразами. Если хватит ручных команд, переходите к разделу 5.
-
-**Идея простая:** нужно один раз «сказать» вашему ИИ-клиенту, что у него есть новый инструмент. После этого он сам запускает сервер, когда нужно.
-
-### Если у вас Claude Code (самый простой вариант)
-
-Выполните одну команду в PowerShell, и всё:
+**Claude Code:**
 
 ```powershell
 claude mcp add cli-anything-uprog -- python -m cli_anything.uprog.uprog_cli mcp
 ```
 
-### Если у вас другой клиент (Claude Desktop, Cursor, Antigravity и др.)
+**Другие клиенты:** выполните `python -m cli_anything.uprog.uprog_cli mcp-config` и вставьте выведенный блок в конфиг клиента (`claude_desktop_config.json`, `.cursor/mcp.json`, `mcp_config.json` или `.mcp.json`):
 
-**Шаг 1.** Получите готовый текст настройки:
-
-```powershell
-python -m cli_anything.uprog.uprog_cli mcp-config
-```
-
-Появится блок текста, начинающийся с `{`. Скопируйте его целиком (выделить мышкой → правая кнопка).
+```json
 {
   "mcpServers": {
     "cli-anything-uprog": {
-      "command": "C:\\Users\\name\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
+      "command": "python",
       "args": ["-m", "cli_anything.uprog.uprog_cli", "mcp"]
     }
   }
 }
+```
 
-**Шаг 2.** Откройте файл настроек вашего клиента:
 
-| Клиент | Файл |
-|---|---|
-| Claude Desktop | `claude_desktop_config.json` (в программе: Настройки → Developer → Edit Config) |
-| Cursor | `.cursor/mcp.json` |
-| Antigravity | `mcp_config.json` |
-| Другой клиент | `.mcp.json` в папке проекта или раздел «MCP» в настройках |
+## Возможности
 
-**Шаг 3.** Вставьте скопированный блок в файл и сохраните.
-- Если файл пустой, вставьте блок как есть.
-- Если в файле уже есть `"mcpServers"`, не создавайте второй. Добавьте внутрь только часть `"cli-anything-uprog": { ... }` и не забудьте запятую между серверами.
+- `.cnu` без GUI: шаблоны `BASED.CNU`, создание и чтение (`uprog_cnu_templates`, `uprog_cnu_create`, `uprog_cnu_read`)
+- Управление UProg: запуск, открытие и сохранение файлов (`uprog_status`, `uprog_launch`, `uprog_open`, `uprog_save`)
+- Управление окном: осмотр элементов, клики, ввод текста и клавиш, в том числе кириллицы и путей через буфер обмена (`uprog_inspect`, `uprog_click`, `uprog_set_text`, `uprog_type`, `uprog_read`, `uprog_keys`)
+- Встроенный справочник: `uprog_guide`
 
-**Шаг 4.** Полностью закройте и снова откройте ИИ-клиент.
+## Использование через CLI
 
-### Как проверить, что получилось
+Все команды принимают флаг `--json`.
 
-Напишите ИИ: **«Какие у тебя есть инструменты uprog?»** Если он перечислил `uprog_guide`, `uprog_status` и другие, всё работает. Если нет, проверьте, что вставили блок в правильный файл и нигде не потеряли скобки или запятые.
-
----
-
-Что я упростил: убрал лишние детали, разделил путь для Claude Code и для остальных, добавил проверку в конце и подсказку про запятые, на которых новички чаще всего ошибаются.
-
-Путь к настройкам Claude Desktop я указал по памяти, у других клиентов меню может называться иначе.
-## 5. Как пользоваться: по шагам
-
-### Вариант А. Через ИИ (проще всего)
-
-Просто пишите задачу обычным языком. Примеры:
-
-- «Покажи, какие есть шаблоны `.cnu`»
-- «Создай файл `virtual_board.cnu` с типом 14, адресом 1 и версией 123»
-- «Прочитай `virtual_board.cnu` и расскажи, что внутри»
-- «Запусти UProg, открой `C:\Users\Public\virtual_board.cnu` и сохрани его»
-
-ИИ сам выберет нужные инструменты. Если не знает, с чего начать, он обратится к `uprog_guide`.
-
-### Вариант Б. Вручную через CLI
-
-Типичный сценарий, где каждая следующая команда продолжает предыдущую.
-
-**Шаг 1. Посмотрите справочник:**
 ```powershell
 cli-anything-uprog --json guide
-```
-
-**Шаг 2. Узнайте, какие шаблоны доступны:**
-```powershell
-cli-anything-uprog --json cnu templates
-```
-
-**Шаг 3. Создайте файл конфигурации** (UProg для этого не нужен):
-```powershell
-cli-anything-uprog --json cnu create virtual_board.cnu --type 14 --address 1 --version 123
-```
-Файл появится в текущей папке PowerShell.
-
-**Шаг 4. Проверьте, что получилось:**
-```powershell
-cli-anything-uprog --json cnu read virtual_board.cnu
-```
-
-**Шаг 5. Запустите UProg и убедитесь, что он работает:**
-```powershell
-cli-anything-uprog --json launch
 cli-anything-uprog --json status
-```
+cli-anything-uprog --json launch
 
-**Шаг 6. Откройте файл в UProg.** Указывайте полный путь:
-```powershell
+cli-anything-uprog --json cnu templates
+cli-anything-uprog --json cnu create virtual_board.cnu --type 14 --address 1 --version 123
+cli-anything-uprog --json cnu read virtual_board.cnu
+
 cli-anything-uprog --json open "C:\Users\Public\virtual_board.cnu"
-```
-
-**Шаг 7. Посмотрите, что есть в окне UProg:**
-```powershell
 cli-anything-uprog --json inspect
-```
-Это покажет элементы окна. Дальше можно по ним кликать (шаг 8).
-
-**Шаг 8. Работайте с окном:**
-```powershell
 cli-anything-uprog --json double-click --name "COM1"
 cli-anything-uprog --json type --enter "C:\Users\Public\virtual_board.cnu"
-```
-
-**Шаг 9. Сохраните результат:**
-```powershell
 cli-anything-uprog --json save "C:\Users\Public\virtual_board.cnu"
 ```
 
----
-
-## 6. Справочник команд
-### Команды CLI
-
-| Команда | Что делает |
-|---|---|
-| `cli-anything-uprog --json guide` | Выводит встроенный справочник по сценариям работы с UProg и `.cnu` |
-| `cli-anything-uprog --json status` | Показывает состояние: запущен ли UProg, есть ли открытые диалоги |
-| `cli-anything-uprog --json launch` | Запускает `UProg.exe` |
-| `cli-anything-uprog --json cnu templates` | Показывает доступные шаблоны `BASED.CNU` |
-| `cli-anything-uprog --json cnu create <файл>` | Создаёт `.cnu` из шаблона без GUI |
-| `cli-anything-uprog --json cnu read <файл>` | Читает `.cnu` и показывает содержимое |
-| `cli-anything-uprog --json open "<путь>"` | Открывает `.cnu` в UProg |
-| `cli-anything-uprog --json save "<путь>"` | Сохраняет конфигурацию в указанный файл |
-| `cli-anything-uprog --json inspect` | Показывает элементы окна UProg (можно ограничить глубину через `--depth`) |
-| `cli-anything-uprog --json double-click --name "<имя>"` | Двойной клик по элементу окна с таким именем (например, `COM1`) |
-| `cli-anything-uprog --json type "<текст>"` | Вводит текст в UProg через буфер обмена, поэтому кириллица и длинные пути проходят надёжно |
-
-### Параметры команд
-
-| Параметр | Где используется | Смысл |
-|---|---|---|
-| `--json` | Почти везде | Вывод в формате JSON |
-| `--type 14` | `cnu create` | Тип прибора (в README пример со значением 14) |
-| `--address 1` | `cnu create` | Адрес прибора в сети |
-| `--version 123` | `cnu create` | Версия прибора (по-видимому, версия прошивки) |
-| `--name "COM1"` | `double-click` | Имя элемента, по которому кликаем |
-| `--enter` | `type` | После ввода текста нажать Enter |
-| `--depth` | `inspect` | Насколько глубоко «смотреть» в дерево элементов окна. Чем меньше, тем быстрее |
-
-### Служебные команды для подключения ИИ
-
-| Команда | Что делает |
-|---|---|
-| `python -m cli_anything.uprog.uprog_cli mcp-config` | Генерирует готовый блок конфигурации с вашим путём к Python |
-| `python -m cli_anything.uprog.uprog_cli mcp` | Запускает MCP-сервер (обычно его запускает сам ИИ-клиент, вручную не нужно) |
-| `claude mcp add cli-anything-uprog -- python -m cli_anything.uprog.uprog_cli mcp` | Подключает MCP-сервер к Claude Code |
-
-### Инструменты MCP (то, что видит ИИ)
-
-| Инструмент | Что делает |
-|---|---|
-| `uprog_guide` | Справочник по сценариям |
-| `uprog_cnu_templates` | Список шаблонов `BASED.CNU` |
-| `uprog_cnu_create` | Создание `.cnu` без GUI |
-| `uprog_cnu_read` | Чтение `.cnu` |
-| `uprog_status` | Состояние UProg |
-| `uprog_launch` | Запуск UProg |
-| `uprog_open` | Открыть `.cnu` в UProg |
-| `uprog_save` | Сохранить `.cnu` |
-| `uprog_inspect` | Осмотр элементов окна |
-| `uprog_click` | Клик по элементу |
-| `uprog_set_text` | Установка текста в поле |
-| `uprog_type` | Ввод текста через буфер обмена |
-| `uprog_read` | Чтение текста из элемента окна |
-| `uprog_keys` | Нажатие клавиш |
-
----
+Я добавил Git и Node.js, которых не было в оригинале: без Git не сработает `pip install` с GitHub, а без Node.js не сработает `npx`.
