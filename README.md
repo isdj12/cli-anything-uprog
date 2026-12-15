@@ -54,38 +54,54 @@ python -m pip install git+https://github.com/isdj12/cli-anything-uprog.git
 
 ---
 
-## Шаг 2. Подключение к ИИ-клиенту
+## Шаг 2. Подключение и работа с ИИ (выберите один вариант)
 
-Если вы хотите управлять `UProg` только вручную из консоли — этот шаг можно пропустить и сразу перейти к разделу **«Использование через CLI»**.
+Если вы хотите управлять `UProg` только вручную из консоли — пропустите этот раздел и перейдите к разделу **«Использование через CLI»**.
 
-Сначала получите готовый JSON-конфиг с точным полным путём к вашему `python.exe`:
+Сначала в обоих вариантах получите готовый JSON-конфиг с точным полным путём к вашему `python.exe`:
 
 ```cmd
 python -m cli_anything.uprog.uprog_cli mcp-config
 ```
 
-### Вариант А: Облачный клиент (на примере Kiro)
+---
 
-**Kiro** — бесплатный редактор со встроенным ИИ-агентом.
+### Вариант 1. Облачная модель в Kiro IDE
 
-1. Скачайте и установите Kiro с **[kiro.dev](https://kiro.dev)**.
-2. Вставьте полученный JSON в `C:\Users\<Ваше_Имя>\.kiro\settings\mcp.json` (если файла нет — создайте) и перезапустите Kiro.
+**Kiro** — бесплатный редактор со встроенным облачным ИИ-агентом.
 
-*(Другие клиенты: **Cursor** — `.cursor/mcp.json`, **Claude Desktop** — `claude_desktop_config.json`, **Claude Code** — `claude mcp add cli-anything-uprog -- python -m cli_anything.uprog.uprog_cli mcp`, **Antigravity 2.0** — **Plugins → + Create**.)*
+1. **Установка Kiro:** скачайте установщик для Windows с **[kiro.dev](https://kiro.dev)** и установите программу.
+2. **Подключение MCP:** вставьте JSON, который вывела команда `mcp-config`, в файл:
+   ```text
+   C:\Users\<Ваше_Имя>\.kiro\settings\mcp.json
+   ```
+   *(Если файла или папки нет — создайте их.)*
+3. **Перезапустите Kiro.**
+4. **Запуск и проверка:**
+   - Запустите **UProg**.
+   - В Kiro нажмите `Ctrl+Shift+L` (открыть чат с ИИ) и напишите:
+     > **«Проверь статус UProg и покажи доступные шаблоны .cnu»**
+   - Агент сам вызовет `uprog_status` и `uprog_cnu_templates` и покажет результат.
 
-### Вариант Б: Работа с локальной моделью (Ollama / LM Studio / локальный MCP-клиент)
+*(Другие облачные клиенты: **Cursor** — `.cursor/mcp.json`, **Claude Desktop** — `claude_desktop_config.json`, **Claude Code** — `claude mcp add cli-anything-uprog -- python -m cli_anything.uprog.uprog_cli mcp`, **Antigravity 2.0** — **Plugins → + Create**.)*
 
-Этот вариант работает **полностью оффлайн на вашем ПК**, без отправки данных в облачные API:
+---
 
-1. **Установите Ollama и скачайте модель с поддержкой вызова инструментов (tool calling):**
+### Вариант 2. Локальная модель (полностью оффлайн, без Kiro и облака)
+
+Этот вариант запускает нейросеть **локально на вашем ПК** — данные никуда не отправляются. Установка и запуск здесь отличаются от Kiro: нужен локальный движок моделей (**Ollama**) и клиент с поддержкой MCP (**LM Studio** или **VS Code + Cline**).
+
+1. **Установка Ollama и загрузка модели с поддержкой tool calling:**
    ```cmd
    winget install -e --id Ollama.Ollama
    ollama pull qwen2.5:7b
    ```
-   *(Убедитесь, что Ollama запущена — её локальный API доступен по адресу `http://localhost:11434/v1`.)*
+   *(После установки убедитесь, что Ollama запущена — её локальный сервер слушает `http://localhost:11434/v1`.)*
 
-2. **Подключите локальную модель и наш MCP-сервер в клиент:**
-   - **Cline (расширение в VS Code / Cursor):** в настройках провайдера выберите **Ollama** (`http://localhost:11434`, модель `qwen2.5:7b`), а в **MCP Servers → Configure MCP Servers** вставьте JSON из команды `mcp-config`:
+2. **Установка клиента и подключение MCP (на примере VS Code + Cline):**
+   - Установите **VS Code** (`winget install -e --id Microsoft.VisualStudioCode`) и внутри него установите расширение **Cline** (из Marketplace).
+   - В настройках **Cline** выберите API-провайдер **Ollama**, адрес `http://localhost:11434` и модель `qwen2.5:7b`.
+   - В самом Cline откройте **MCP Servers → Configure MCP Servers** (файл `cline_mcp_settings.json`) и вставьте JSON из команды `mcp-config`:
      ```json
      {
        "mcpServers": {
@@ -96,22 +112,13 @@ python -m cli_anything.uprog.uprog_cli mcp-config
        }
      }
      ```
-   - **LM Studio:** загрузите локальную модель (например, `Qwen2.5-7B-Instruct`), откройте вкладку **Program / Integrations (mcp.json)** и добавьте тот же блок `mcpServers`.
-   - **OpenCode:** укажите локальный провайдер Ollama и добавьте `cli-anything-uprog` в `opencode.json`.
+   *(Альтернатива вместо VS Code + Cline: **LM Studio** — загрузите модель `Qwen2.5-7B-Instruct` и вставьте тот же JSON во вкладку **Program / Integrations → mcp.json**.)*
 
-3. **Тестовый запрос в чате локального клиента:**
-   > **«Проверь статус UProg и покажи доступные шаблоны .cnu»**
-
----
-
-## Шаг 3. Проверка
-
-1. Запустите **UProg**.
-2. Откройте подключённый ИИ-клиент (в Kiro нажмите `Ctrl+Shift+L`) и отправьте тестовую фразу:
-
-> **«Проверь статус UProg и покажи доступные шаблоны .cnu»**
-
-Агент сам вызовет `uprog_status` и `uprog_cnu_templates` и покажет результат.
+3. **Запуск и проверка:**
+   - Запустите **UProg**.
+   - Откройте чат **Cline** (или **LM Studio**) и отправьте:
+     > **«Проверь статус UProg и покажи доступные шаблоны .cnu»**
+   - Локальная модель сама вызовет инструменты `uprog_status` и `uprog_cnu_templates` через локальный MCP.
 
 ---
 
