@@ -12,16 +12,13 @@
 Ничего лишнего вроде Node.js ставить не нужно.
 
 <details>
-<summary>Почему минимум Python 3.11+ (разбор по трём пакетам)</summary>
+<summary>Почему минимум Python 3.11+ (коротко по трём пакетам)</summary>
 
-Минимальная версия окружения — **Python 3.11+** (в `winget` ниже ставится 3.12 как актуальная проверенная сборка):
+В `winget` ниже ставится **Python 3.12** (актуальная проверенная сборка), но минимальный порог окружения — **3.11+**:
 
-- **`click` (CLI-фреймворк):** требует минимум **Python 3.11** (после завершения поддержки Python 3.10 в октябре 2026 года, PR #3920):
-  1. Убраны ветки `if t.TYPE_CHECKING: / else:` в `src/click/types.py`, так как наследование `TypedDict` от `Generic` перестало вызывать `TypeError` в рантайме с Python 3.11.
-  2. Отказ от стороннего пакета `typing_extensions` — в Python 3.11 `Self`, `ParamSpec`, `Concatenate` и `assert_type` вошли в стандартный модуль `typing`.
-  3. Переход на встроенный `enum.StrEnum` в тестах вместо monkey-patch для версий ниже 3.11.
-- **`pywinauto` (управление окном UProg):** сам пакет умеет работать и со старыми версиями Python (3.7+), но в проекте минимально используется **Python 3.11**, так как он работает в одном окружении с `click`.
-- **`MCP` (`mcp_server.py` и экосистема MCP):** наш встроенный `mcp_server.py` написан на стандартной библиотеке Python и запускается из общего CLI на базе `click` (поэтому тоже требует 3.11+). При этом и официальный `modelcontextprotocol/python-sdk` (пакет `mcp` v2+) перешёл на `requires-python = ">=3.11"` ради современной рантайм-типизации для автогенерации JSON-схем, улучшенного `asyncio` и ускорения интерпретатора в 3.11 на stdio/HTTP-транспортах.
+- **`click` (CLI):** после EOL Python 3.10 (PR #3920) требует 3.11+: убраны обходы `if t.TYPE_CHECKING:` для `TypedDict + Generic`, удалены импорты из `typing_extensions` (`Self`, `ParamSpec`, `Concatenate`, `assert_type` вошли в `typing` в 3.11) и включён нативный `enum.StrEnum` в тестах.
+- **`pywinauto` (GUI):** сам по себе работает и на 3.7+, но минимально используется **3.11** из-за `click` в одном окружении.
+- **`MCP` (`mcp_server.py` / SDK):** наш `mcp_server.py` на stdlib запускается из CLI на `click` (поэтому тоже 3.11+). Официальный `modelcontextprotocol/python-sdk` (PR #3690) тоже перешёл на `>=3.11`: убрал бэкпорт `tomli` в пользу встроенного `tomllib` и перенёс `Self`, `NotRequired`, `Required`, `assert_type` из `typing_extensions` в стандартный `typing`.
 
 </details>
 
