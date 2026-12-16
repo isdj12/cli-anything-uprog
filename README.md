@@ -22,7 +22,11 @@
   3. **Без `typing_extensions`:** в 3.11 `Self`, `ParamSpec`, `Concatenate` и `assert_type` вошли в стандартный `typing` — не нужно тянуть лишний пакет.
   4. **Нативный `StrEnum`:** в тестах убрали самописную замену и перешли на встроенный `enum.StrEnum`.
 - **`pywinauto` (GUI):** сам по себе работает и на 3.7+, но в проекте минимально используется **3.11**, так как он работает в одном окружении с `click`.
-- **`MCP` (`mcp_server.py` / SDK):** наш `mcp_server.py` на stdlib запускается из CLI на `click` (поэтому тоже 3.11+). Официальный `modelcontextprotocol/python-sdk` (PR #3690) тоже отказался от 3.10, чтобы сократить код: заменил условный `try/except` со сторонним `tomli` на встроенный `tomllib` и перенёс `Self`, `NotRequired`, `Required`, `assert_type` из `typing_extensions` в стандартный `typing`.
+- **`MCP` (`mcp_server.py` / SDK):** официальный `modelcontextprotocol/python-sdk` (PR #3690) перешёл на 3.11+ по тем же причинам:
+  1. **EOL Python 3.10:** поддержку 3.10 убрали из CI и сборок (`requires-python = ">=3.11"`).
+  2. **Встроенный `tomllib` вместо `tomli`:** удалили длинные `try/except` обходы и зависимость `tomli`, так как с 3.11 парсер TOML есть в стандартной библиотеке.
+  3. **Без лишних импортов из `typing_extensions`:** `Self`, `NotRequired`, `Required` и `assert_type` перенесли в стандартный `typing`.
+  4. **Единое окружение с `click`:** наш встроенный `mcp_server.py` написан на stdlib, но запускается через общий CLI на базе `click`, поэтому тоже требует 3.11+.
 
 </details>
 
