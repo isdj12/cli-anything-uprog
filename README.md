@@ -12,13 +12,17 @@
 Ничего лишнего вроде Node.js ставить не нужно.
 
 <details>
-<summary>Почему минимум Python 3.11+ (коротко по трём пакетам)</summary>
+<summary>Почему минимум Python 3.11+ (разбор по трём пакетам)</summary>
 
 В `winget` ниже ставится **Python 3.12** (актуальная проверенная сборка), но минимальный порог окружения — **3.11+**:
 
-- **`click` (CLI):** после EOL Python 3.10 (PR #3920) требует 3.11+: убраны обходы `if t.TYPE_CHECKING:` для `TypedDict + Generic`, удалены импорты из `typing_extensions` (`Self`, `ParamSpec`, `Concatenate`, `assert_type` вошли в `typing` в 3.11) и включён нативный `enum.StrEnum` в тестах.
-- **`pywinauto` (GUI):** сам по себе работает и на 3.7+, но минимально используется **3.11** из-за `click` в одном окружении.
-- **`MCP` (`mcp_server.py` / SDK):** наш `mcp_server.py` на stdlib запускается из CLI на `click` (поэтому тоже 3.11+). Официальный `modelcontextprotocol/python-sdk` (PR #3690) тоже перешёл на `>=3.11`: убрал бэкпорт `tomli` в пользу встроенного `tomllib` и перенёс `Self`, `NotRequired`, `Required`, `assert_type` из `typing_extensions` в стандартный `typing`.
+- **`click` (CLI):** перешёл на 3.11+ (PR #3920), чтобы убрать громоздкие обходы для старых версий:
+  1. **EOL Python 3.10:** официальная поддержка 3.10 закончилась в октябре 2026 года.
+  2. **Чище `TypedDict + Generic`:** в `src/click/types.py` убрали длинные ветки `if t.TYPE_CHECKING: / else:`, потому что с 3.11 такое наследование больше не падает с `TypeError`.
+  3. **Без `typing_extensions`:** в 3.11 `Self`, `ParamSpec`, `Concatenate` и `assert_type` вошли в стандартный `typing` — не нужно тянуть лишний пакет.
+  4. **Нативный `StrEnum`:** в тестах убрали самописную замену и перешли на встроенный `enum.StrEnum`.
+- **`pywinauto` (GUI):** сам по себе работает и на 3.7+, но в проекте минимально используется **3.11**, так как он работает в одном окружении с `click`.
+- **`MCP` (`mcp_server.py` / SDK):** наш `mcp_server.py` на stdlib запускается из CLI на `click` (поэтому тоже 3.11+). Официальный `modelcontextprotocol/python-sdk` (PR #3690) тоже отказался от 3.10, чтобы сократить код: заменил условный `try/except` со сторонним `tomli` на встроенный `tomllib` и перенёс `Self`, `NotRequired`, `Required`, `assert_type` из `typing_extensions` в стандартный `typing`.
 
 </details>
 
